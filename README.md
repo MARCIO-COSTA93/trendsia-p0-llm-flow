@@ -38,7 +38,7 @@ Conforme o escopo do P0, esta solução permanece intencionalmente enxuta:
 
 ```bash
 # 1. Clonar o repositório
-git clone [https://github.com/MARCIO-COSTA93/trendsia-p0-llm-flow.git](https://github.com/MARCIO-COSTA93/trendsia-p0-llm-flow.git)
+git clone https://github.com/MARCIO-COSTA93/trendsia-p0-llm-flow.git
 cd trendsia-p0-llm-flow
 
 # 2. Criar e ativar um ambiente virtual limpo
@@ -51,3 +51,13 @@ source .venv/bin/activate
 # 3. Instalar as dependências declaradas
 pip install --upgrade pip
 pip install -r requirements.txt
+```
+
+### Executando os testes
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Os testes usam mocks, então não precisam de chave nem de acesso a um LLM.
