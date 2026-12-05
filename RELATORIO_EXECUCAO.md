@@ -2,50 +2,96 @@
 
 ## 1. Evolução por Nível
 
-* **Nível Básico (`p0-basico`):** Construção do núcleo funcional em Python (`main.py`) capaz de receber uma solicitação textual, enviar ao modelo institucional via API compatível com OpenAI, extrair a categoria classificada e exibir no terminal/logs, com dependências declaradas em `requirements.txt` e variáveis externas via `.env`.
-* **Nível Intermediário (`p0-intermediario`):** Refatoração do código em seis funções com responsabilidades isoladas (`capturar_entrada`, `carregar_configuracao`, `preparar_solicitacao`, `chamar_modelo`, `tratar_resposta` e `apresentar_resultado`), bloqueio de entradas vazias, tratamento amigável de erros de configuração, autenticação, rede e formato de resposta, além da criação de `.env.example`, `.gitignore` e integração via branch e Pull Request.
-* **Nível Avançado (`p0-avancado`):** Externalização completa dos parâmetros do modelo (`LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT`, `SYSTEM_PROMPT`), inclusão de logs estruturados sem exposição de credenciais, cálculo de latência e estimativa de custo por chamada, criação de suíte de testes unitários offline (`tests/test_classifier.py`) e validação em ambiente limpo.
+* **Nível Básico:** núcleo funcional em Python (`main.py`) que recebe uma solicitação textual, envia ao modelo via API compatível com OpenAI, extrai a categoria e exibe o resultado. Dependências em `requirements.txt` e configuração externa por variáveis de ambiente.
+* **Nível Intermediário:** código dividido em seis funções com responsabilidades isoladas (`capturar_entrada`, `carregar_configuracao`, `preparar_solicitacao`, `chamar_modelo`, `tratar_resposta`, `apresentar_resultado`). Bloqueio de entrada vazia, tratamento de erros de configuração, autenticação, rede e formato de resposta, além de `.env.example`, `.gitignore` e uso de branch e Pull Request.
+* **Nível Avançado:** parâmetros do modelo externalizados (`LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT`, `LLM_VERIFY_SSL`, `SYSTEM_PROMPT`), logs sem exposição de credenciais, cálculo de latência e custo estimado, testes unitários offline (`tests/test_classifier.py`), `Dockerfile` e execução no Devel LLM Portal.
 
 ## 2. Decisões Principais
 
-1. **Captura híbrida de entrada (`sys.argv`, `TEXTO_ENTRADA` e `input()`):**
-   * *Alternativa considerada:* Utilizar apenas `input()` no terminal.
-   * *Justificativa:* O portal institucional Devel executa containers em modo não interativo; aceitar argumentos CLI e variáveis de ambiente permite rodar tanto localmente quanto no Devel sem alterar o código.
-2. **Cliente OpenAI SDK apontando para o LLM institucional (`LLM_BASE_URL`):**
-   * *Alternativa considerada:* Requisições HTTP manuais com `requests` ou uso de API comercial externa.
-   * *Justificativa:* O SDK oficial da OpenAI oferece tipagem clara de exceções (`AuthenticationError`, `APITimeoutError`, `APIConnectionError`) e compatibilidade direta com o endpoint institucional do Devel.
-3. **Configuração opcional de verificação SSL (`LLM_VERIFY_SSL`):**
-   * *Alternativa considerada:* Desabilitar SSL fixamente no código.
-   * *Justificativa:* Manter `verify=True` como padrão seguro e permitir `LLM_VERIFY_SSL=false` apenas via configuração externa atende ao certificado interno do Devel sem comprometer boas práticas.
+1. **Entrada híbrida (`sys.argv`, `TEXTO_ENTRADA` e `input()`).**
+   * *Alternativa:* usar só `input()`.
+   * *Justificativa:* o container do portal roda sem terminal interativo. Aceitar argumento e variável de ambiente permite rodar localmente e no portal sem alterar o código.
+2. **SDK da OpenAI apontando para o LLM institucional (`LLM_BASE_URL`).**
+   * *Alternativa:* requisições HTTP manuais ou API comercial externa.
+   * *Justificativa:* o SDK oferece exceções tipadas (autenticação, timeout, conexão, status HTTP) e o endpoint institucional é compatível com esse formato (confirmado por resposta HTTP 200 nos logs).
+3. **Verificação SSL configurável (`LLM_VERIFY_SSL`).**
+   * *Alternativa:* desabilitar SSL fixo no código.
+   * *Justificativa:* o padrão seguro é manter a verificação ligada. `LLM_VERIFY_SSL=false` é definido apenas por configuração externa, por causa do certificado interno do endpoint institucional.
+4. **Validação da saída do modelo.**
+   * *Justificativa:* respostas em branco ou fora das categorias permitidas (`Dúvida`, `Reclamação`, `Elogio`, `Suporte Técnico`) encerram a execução com mensagem clara, em vez de exibir um resultado inválido.
+5. **Retry automático em falhas de comunicação.**
+   * *Justificativa:* o cliente tenta novamente até 2 vezes antes de desistir, o que ajuda em instabilidades momentâneas do serviço.
 
 ## 3. Testes e Resultados
 
-| Teste | Entrada ou situação | Resultado esperado | Resultado obtido |
+### 3.1 Testes unitários (offline)
+
+* Comando: `python -m pytest` (também funciona com `python -m unittest discover -s tests -v`).
+* Resultado em 05/12/2026: `7 passed` (arquivo `tests/test_classifier.py`).
+* Os testes usam mocks e não dependem de rede nem de chave de API.
+* Dependência de teste declarada em `requirements-dev.txt`.
+
+### 3.2 Casos cobertos
+
+| Teste | Situação | Resultado esperado | Resultado obtido |
 | :--- | :--- | :--- | :--- |
-| **Entrada válida (real no Devel)** | `"Meu sistema está apresentando erro 500 ao tentar emitir a nota fiscal."` | Classificar como `Suporte Técnico` e exibir métricas de tokens/latência | Classificado como `Suporte Técnico` com 68 tokens e custo estimado exibido |
-| **Entrada vazia** | `TEXTO_ENTRADA="   "` sem argumentos CLI | Impedir chamada à API e orientar o usuário | Execução bloqueada com mensagem clara antes da chamada ao LLM |
-| **Credencial ausente** | `LLM_API_KEY=""` | Encerrar de forma controlada sem expor segredos | Mensagem `"Credencial ausente: defina LLM_API_KEY..."` e código de saída `1` |
-| **Credencial inválida (simulado)** | `AuthenticationError` (HTTP 401) via mock / `SIMULAR_ERRO` | Tratar falha de autenticação com mensagem compreensível | Mensagem `"Falha de autenticação: credencial inválida..."` sem traceback cru |
-| **Timeout / Indisponibilidade (simulado)** | `APITimeoutError` e `APIConnectionError` via mock | Informar indisponibilidade do serviço de forma clara | Mensagens específicas de timeout e indisponibilidade exibidas |
-| **Suíte unitária offline** | `python -m unittest discover -s tests -v` | Executar todos os testes locais sem acesso à rede | 7 testes executados com sucesso (`OK`) |
+| Entrada vazia | `TEXTO_ENTRADA="   "` e sem argumentos | Bloquear antes de chamar a API | Execução bloqueada com mensagem "Nenhuma solicitação..." |
+| Credencial ausente | `LLM_API_KEY=""` | Encerrar de forma controlada, sem expor segredos | Mensagem "Credencial ausente" |
+| URL ausente | `LLM_BASE_URL=""` | Encerrar de forma controlada | Mensagem "Configuração ausente" |
+| Fluxo completo com sucesso (simulado) | Resposta simulada "Suporte Técnico." | Categoria normalizada e métricas calculadas | Categoria `Suporte Técnico`, 48 tokens, custo estimado maior que zero |
+| Credencial inválida (simulada) | `AuthenticationError` via mock | Mensagem compreensível, sem traceback | Mensagem "Falha de autenticação" |
+| Timeout (simulado) | `APITimeoutError` via mock | Mensagem específica | Mensagem de timeout |
+| Indisponibilidade (simulada) | `APIConnectionError` via mock | Mensagem específica | Mensagem de serviço indisponível |
+| Resposta fora das categorias | Mock com "Categoria Inventada" | Rejeitar a resposta | Mensagem "fora das categorias" |
+
+### 3.3 Execuções reais no Devel LLM Portal
+
+Modelo institucional: `qwen3.5:9b-q4_K_M`, endpoint `/v1/chat/completions`, `LLM_VERIFY_SSL=false`.
+
+| Data/hora (UTC) | Configuração | Resultado | O que demonstra |
+| :--- | :--- | :--- | :--- |
+| 02/12/2026 22:03 | `max_tokens=32` | HTTP 200, mas resposta em branco. Execução encerrada com "O modelo retornou uma resposta em branco." (cerca de 16 s) | Falha tratada |
+| 05/12/2026 15:58 | `max_tokens=1024` | HTTP 502 Bad Gateway nas 3 tentativas (1 inicial e 2 retries). Encerrada com "Erro retornado pelo serviço de LLM (HTTP 502)." | Indisponibilidade tratada |
+| 05/12/2026 16:01 | `max_tokens=1024`, timeout padrão | Sem resposta em cerca de 30 s por tentativa, 2 retries. Encerrada com "O serviço de LLM demorou demais para responder (timeout)." | Timeout tratado |
+| 05/12/2026 16:05 | `max_tokens=1024`, `LLM_TIMEOUT=180` | **Sucesso.** HTTP 200, categoria `Suporte Técnico`, latência 21,9 s, 260 tokens (78 de entrada e 182 de saída), custo estimado US$ 0,000121 | Fluxo completo |
+
+Trecho do log de sucesso (05/12/2026):
+
+```text
+[INFO] Enviando solicitação ao modelo 'qwen3.5:9b-q4_K_M' (temperature=0.20, max_tokens=1024, ssl=False)
+[INFO] HTTP Request: POST https://llm-internal.softex:9001/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] Classificação concluída com sucesso em 21.927s (tokens=260)
+
+--- Resultado da Triagem ---
+Solicitação: Meu aplicativo travou na tela de login
+Categoria:   Suporte Técnico
+Métricas:    latência=21.927s | tokens=260 (entrada=78, saída=182) | custo_estimado=US$ 0.000121
+----------------------------
+```
 
 ## 4. Falhas e Limitações
 
-* **O que aconteceu:** Durante os primeiros testes no portal Devel, o container encerrava sem exibir mensagens nos logs ou falhava por ausência de entrada interativa (`EOFError` ao chamar `input()`). Além disso, a verificação padrão de certificado SSL rejeitava o certificado interno do endpoint institucional.
-* **Como foi identificado:** Inspeção dos logs de execução do container no painel do Devel e testes locais simulando execução sem TTY (`< /dev/null`).
-* **Como foi tratado:** Adição da flag `-u` no `CMD` do `Dockerfile` (`python -u main.py`), verificação de `sys.stdin.isatty()` combinada com `TEXTO_ENTRADA` e criação da variável `LLM_VERIFY_SSL`.
-* **O que permanece:** Como o container no Devel é efêmero e não interativo, cada teste de texto distinto no portal exige atualizar a variável de ambiente `TEXTO_ENTRADA` antes de iniciar a execução.
+* **Execução sem terminal interativo e SSL (primeiros testes):** o container encerrava sem mensagens ou falhava com `EOFError` ao chamar `input()`, e a verificação SSL padrão rejeitava o certificado interno. Foi identificado pelos logs do portal. O tratamento foi o uso de `python -u` no `Dockerfile`, a leitura de `TEXTO_ENTRADA` quando não há terminal e a variável `LLM_VERIFY_SSL`.
+* **Resposta em branco com `max_tokens=32`:** a resposta final veio vazia.
+* **Timeout de 30 s insuficiente:** a tentativa de 05/12 às 16:01 estourou o tempo.
+* **HTTP 502:** instabilidade do servidor do LLM em 05/12, às 15:58. Não é falha do código, mas foi tratada com retry e encerramento controlado.
+* **Hipótese sobre a causa (não confirmada):** o modelo parece gastar tokens em raciocínio antes da resposta final, já que foram 182 tokens de saída para devolver uma única palavra. Isso explicaria a resposta em branco com 32 tokens e a latência maior. Os valores que funcionaram foram `LLM_MAX_TOKENS=1024` e `LLM_TIMEOUT=180`.
+* **Limitação:** o container do portal é efêmero e não interativo. Cada texto novo exige alterar `TEXTO_ENTRADA` antes de iniciar.
+* **Limitação:** o padrão de `LLM_MAX_TOKENS` no código é 32, valor pequeno para este modelo. Para o `qwen3.5`, use 1024.
+* **Limitação:** não há teste automatizado para o caso de resposta em branco, que ocorreu de fato no portal.
 
 ## 5. Uso de IA no Desenvolvimento
 
-* **Ferramenta utilizada:** Gemini (assistente de IA).
-* **Tarefa delegada:** Apoio na estruturação modular das 6 funções em Python, elaboração dos casos de teste unitário com `unittest.mock` e revisão da estrutura da documentação (`README.md` e `RELATORIO_EXECUCAO.md`).
-* **Resultado aproveitado:** Organização das exceções específicas da biblioteca `openai`, cálculo de estimativa de tokens/custo e estrutura dos testes offline.
-* **Correções e alterações realizadas:** Ajuste manual dos parâmetros de conexão (`LLM_VERIFY_SSL`, `LLM_BASE_URL` e modelo `qwen3.5:9b-q4_K_M`) para adequação à infraestrutura real do portal Devel e simplificação do `Dockerfile`.
-* **Forma de verificação:** Execução da suíte de testes unitários offline (`unittest`), testes em ambiente virtual limpo e validação de container Docker tanto localmente quanto no portal Devel.
+* **Ferramentas utilizadas:**
+  * Gemini: apoio na estruturação modular das seis funções, nos testes unitários com mocks e na revisão da documentação.
+  * Claude (Anthropic), em chat: orientação sobre o fluxo do portal e do Docker, Git e GitHub (branches e Pull Requests), interpretação dos logs de execução, diagnóstico de erros do terminal e revisão da documentação.
+* **Resultado aproveitado:** organização das exceções do SDK, estimativa de tokens e custo, estrutura dos testes offline, diagnóstico dos logs do portal e ajuste dos parâmetros de execução.
+* **Correções e alterações feitas por mim:** ajuste de `LLM_VERIFY_SSL`, `LLM_BASE_URL` e do modelo para a infraestrutura real do portal, simplificação do `Dockerfile`, e definição de `LLM_MAX_TOKENS=1024` e `LLM_TIMEOUT=180` a partir dos testes no portal.
+* **Verificação:** execução dos testes (`python -m pytest`, 7 passed), conferência dos logs do portal e validação da imagem Docker no portal Devel.
+* **Segurança:** nenhuma chave real foi enviada às ferramentas de IA nem commitada. O `.env` está no `.gitignore` e a imagem Docker o ignora por meio do `.dockerignore`.
 
 ## 6. Reflexão Final
 
-* **Principal aprendizado:** Integrar um LLM em produção vai muito além de enviar um prompt; exige isolar configurações sensíveis, prever falhas de rede/formato e garantir que qualquer pessoa reproduza o ambiente sem depender da máquina do autor.
-* **Competência mais desenvolvida:** Integração programática com APIs de LLM (`C03`) aliada à organização modular e tratamento defensivo de erros em Python (`C01`).
-* **Aspecto a aprimorar:** Evoluir futuramente a validação de saída para formatos estruturados (como JSON Schema) e adicionar suporte a processamento em lote de arquivos CSV de atendimento.
+* **Principal aprendizado:** integrar um LLM vai além de enviar um prompt. Parâmetros como limite de tokens e timeout dependem do modelo, e só os logs reais do ambiente mostraram isso. Também é preciso isolar configurações sensíveis e prever falhas de rede e de formato.
+* **Competências mais desenvolvidas:** integração com API de LLM (C03), organização modular e tratamento de erros em Python (C01), e uso de Git com branches e Pull Requests (C02).
+* **A aprimorar:** validação de saída em formato estruturado (JSON), processamento em lote e teste automatizado para o caso de resposta em branco.
