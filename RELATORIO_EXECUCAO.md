@@ -56,6 +56,7 @@ Modelo institucional: `qwen3.5:9b-q4_K_M`, endpoint `/v1/chat/completions`, `LLM
 | 05/12/2026 15:58 | `max_tokens=1024` | HTTP 502 Bad Gateway nas 3 tentativas (1 inicial e 2 retries do SDK). Encerrada com "Erro retornado pelo serviço de LLM (HTTP 502)." | Indisponibilidade tratada |
 | 05/12/2026 16:01 | `max_tokens=1024`, timeout padrão (30 s) | Sem resposta em cerca de 30 s por tentativa, 2 retries do SDK. Encerrada com "O serviço de LLM demorou demais para responder (timeout)." | Timeout tratado |
 | 05/12/2026 16:05 | `max_tokens=1024`, `LLM_TIMEOUT=180` | **Sucesso.** HTTP 200, categoria `Suporte Técnico`, latência 21,9 s, 260 tokens (78 de entrada e 182 de saída), custo estimado US$ 0,000121 | Fluxo completo |
+| 05/12/2026 19:05 | Padrões do código (`max_tokens=1024`, `LLM_TIMEOUT=180`), sem definir essas variáveis, imagem reconstruída | **Sucesso.** HTTP 200, categoria `Elogio` para "Adorei o atendimento, muito obrigado!", latência 114,3 s, 253 tokens (78 de entrada e 175 de saída), custo estimado US$ 0,000117 | Novos padrões funcionam; latência variável exige o timeout de 180 s |
 
 Trecho do log de sucesso (05/12/2026):
 
@@ -81,6 +82,7 @@ Métricas:    latência=21.927s | tokens=260 (entrada=78, saída=182) | custo_es
 * **Limitação:** o container do portal é efêmero e não interativo. Cada texto novo exige alterar `TEXTO_ENTRADA` antes de iniciar.
 * **Limitação:** não há teste automatizado para o caso de resposta em branco, que ocorreu de fato no portal.
 * **Limitação:** uma variável `TEXTO_ENTRADA` definida, mas vazia, bloqueia a entrada interativa pelo terminal.
+* **Latência variável:** o mesmo modelo respondeu em 21,9 s e em 114,3 s em execuções diferentes de 05/12. Hipótese (não confirmada): carga do servidor institucional.
 
 ## 5. Uso de IA no Desenvolvimento
 
