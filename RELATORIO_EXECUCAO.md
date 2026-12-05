@@ -16,11 +16,13 @@
    * *Justificativa:* o SDK oferece exceções tipadas (autenticação, timeout, conexão, status HTTP) e o endpoint institucional é compatível com esse formato (confirmado por resposta HTTP 200 nos logs).
 3. **Verificação SSL configurável (`LLM_VERIFY_SSL`).**
    * *Alternativa:* desabilitar SSL fixo no código.
-   * *Justificativa:* o padrão seguro é manter a verificação ligada. `LLM_VERIFY_SSL=false` é definido apenas por configuração externa, por causa do certificado interno do endpoint institucional.
+   * *Justificativa:* o padrão do código é manter a verificação ligada. `LLM_VERIFY_SSL=false` é definido apenas por configuração externa, por causa do certificado interno do endpoint institucional.
 4. **Validação da saída do modelo.**
    * *Justificativa:* respostas em branco ou fora das categorias permitidas (`Dúvida`, `Reclamação`, `Elogio`, `Suporte Técnico`) encerram a execução com mensagem clara, em vez de exibir um resultado inválido.
-5. **Retry automático em falhas de comunicação.**
-   * *Justificativa:* o cliente tenta novamente até 2 vezes antes de desistir, o que ajuda em instabilidades momentâneas do serviço.
+5. **Tentativas automáticas em falhas de comunicação.**
+   * *Justificativa:* o SDK da OpenAI repete a requisição até 2 vezes (padrão da biblioteca), como mostram os logs ("retry 1 of 2"). Depois disso, o código encerra de forma controlada com mensagem clara.
+6. **Padrões ajustados ao modelo institucional.**
+   * *Justificativa:* após os testes no portal, os padrões de `LLM_MAX_TOKENS` e `LLM_TIMEOUT` passaram de 32 e 30 para 1024 e 180, valores com os quais o `qwen3.5` respondeu.
 
 ## 3. Testes e Resultados
 
@@ -51,8 +53,8 @@ Modelo institucional: `qwen3.5:9b-q4_K_M`, endpoint `/v1/chat/completions`, `LLM
 | Data/hora (UTC) | Configuração | Resultado | O que demonstra |
 | :--- | :--- | :--- | :--- |
 | 02/12/2026 22:03 | `max_tokens=32` | HTTP 200, mas resposta em branco. Execução encerrada com "O modelo retornou uma resposta em branco." (cerca de 16 s) | Falha tratada |
-| 05/12/2026 15:58 | `max_tokens=1024` | HTTP 502 Bad Gateway nas 3 tentativas (1 inicial e 2 retries). Encerrada com "Erro retornado pelo serviço de LLM (HTTP 502)." | Indisponibilidade tratada |
-| 05/12/2026 16:01 | `max_tokens=1024`, timeout padrão | Sem resposta em cerca de 30 s por tentativa, 2 retries. Encerrada com "O serviço de LLM demorou demais para responder (timeout)." | Timeout tratado |
+| 05/12/2026 15:58 | `max_tokens=1024` | HTTP 502 Bad Gateway nas 3 tentativas (1 inicial e 2 retries do SDK). Encerrada com "Erro retornado pelo serviço de LLM (HTTP 502)." | Indisponibilidade tratada |
+| 05/12/2026 16:01 | `max_tokens=1024`, timeout padrão (30 s) | Sem resposta em cerca de 30 s por tentativa, 2 retries do SDK. Encerrada com "O serviço de LLM demorou demais para responder (timeout)." | Timeout tratado |
 | 05/12/2026 16:05 | `max_tokens=1024`, `LLM_TIMEOUT=180` | **Sucesso.** HTTP 200, categoria `Suporte Técnico`, latência 21,9 s, 260 tokens (78 de entrada e 182 de saída), custo estimado US$ 0,000121 | Fluxo completo |
 
 Trecho do log de sucesso (05/12/2026):
@@ -74,11 +76,11 @@ Métricas:    latência=21.927s | tokens=260 (entrada=78, saída=182) | custo_es
 * **Execução sem terminal interativo e SSL (primeiros testes):** o container encerrava sem mensagens ou falhava com `EOFError` ao chamar `input()`, e a verificação SSL padrão rejeitava o certificado interno. Foi identificado pelos logs do portal. O tratamento foi o uso de `python -u` no `Dockerfile`, a leitura de `TEXTO_ENTRADA` quando não há terminal e a variável `LLM_VERIFY_SSL`.
 * **Resposta em branco com `max_tokens=32`:** a resposta final veio vazia.
 * **Timeout de 30 s insuficiente:** a tentativa de 05/12 às 16:01 estourou o tempo.
-* **HTTP 502:** instabilidade do servidor do LLM em 05/12, às 15:58. Não é falha do código, mas foi tratada com retry e encerramento controlado.
-* **Hipótese sobre a causa (não confirmada):** o modelo parece gastar tokens em raciocínio antes da resposta final, já que foram 182 tokens de saída para devolver uma única palavra. Isso explicaria a resposta em branco com 32 tokens e a latência maior. Os valores que funcionaram foram `LLM_MAX_TOKENS=1024` e `LLM_TIMEOUT=180`.
+* **HTTP 502:** instabilidade do servidor do LLM em 05/12, às 15:58. Não é falha do código, mas foi tratada com os retries do SDK e encerramento controlado.
+* **Hipótese sobre a causa (não confirmada):** o modelo parece gastar tokens em raciocínio antes da resposta final, já que foram 182 tokens de saída para devolver uma única palavra. Isso explicaria a resposta em branco com 32 tokens e a latência maior. Os valores que funcionaram foram `LLM_MAX_TOKENS=1024` e `LLM_TIMEOUT=180`, que agora são os padrões do código.
 * **Limitação:** o container do portal é efêmero e não interativo. Cada texto novo exige alterar `TEXTO_ENTRADA` antes de iniciar.
-* **Limitação:** o padrão de `LLM_MAX_TOKENS` no código é 32, valor pequeno para este modelo. Para o `qwen3.5`, use 1024.
 * **Limitação:** não há teste automatizado para o caso de resposta em branco, que ocorreu de fato no portal.
+* **Limitação:** uma variável `TEXTO_ENTRADA` definida, mas vazia, bloqueia a entrada interativa pelo terminal.
 
 ## 5. Uso de IA no Desenvolvimento
 
@@ -88,7 +90,7 @@ Métricas:    latência=21.927s | tokens=260 (entrada=78, saída=182) | custo_es
 * **Resultado aproveitado:** organização das exceções do SDK, estimativa de tokens e custo, estrutura dos testes offline, diagnóstico dos logs do portal e ajuste dos parâmetros de execução.
 * **Correções e alterações feitas por mim:** ajuste de `LLM_VERIFY_SSL`, `LLM_BASE_URL` e do modelo para a infraestrutura real do portal, simplificação do `Dockerfile`, e definição de `LLM_MAX_TOKENS=1024` e `LLM_TIMEOUT=180` a partir dos testes no portal.
 * **Verificação:** execução dos testes (`python -m pytest`, 7 passed), conferência dos logs do portal e validação da imagem Docker no portal Devel.
-* **Segurança:** nenhuma chave real foi enviada às ferramentas de IA nem commitada. O `.env` está no `.gitignore` e a imagem Docker o ignora por meio do `.dockerignore`.
+* **Segurança:** nenhuma chave real foi commitada. O `.env` está no `.gitignore` e a imagem Docker o ignora por meio do `.dockerignore`.
 
 ## 6. Reflexão Final
 
