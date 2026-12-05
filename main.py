@@ -75,8 +75,8 @@ def carregar_configuracao() -> dict:
 
     try:
         temperature = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-        max_tokens = int(os.getenv("LLM_MAX_TOKENS", "32"))
-        timeout = float(os.getenv("LLM_TIMEOUT", "30"))
+        max_tokens = int(os.getenv("LLM_MAX_TOKENS", "1024"))
+        timeout = float(os.getenv("LLM_TIMEOUT", "180"))
     except ValueError:
         raise ErroClassificacao(
             "Configuração inválida: LLM_TEMPERATURE, LLM_MAX_TOKENS e LLM_TIMEOUT devem ser numéricos."
